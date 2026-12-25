@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Виртуальная эндоскопия · КТ/МРТ (локально)</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <span class="logo">VE</span>
+    <div>
+      <h1>Виртуальная эндоскопия</h1>
+      <p class="sub">КТ / МРТ · полёт по просвету · локальная обработка</p>
+    </div>
+  </div>
+  <div class="badge" title="Файлы не отправляются в интернет">Только локально</div>
+</header>
+
+<nav class="tabs" id="tabs">
+  <button class="tab active" data-tab="load">1 · Загрузка</button>
+  <button class="tab" data-tab="slice" disabled>2 · Срез и точка входа</button>
+  <button class="tab" data-tab="ve" disabled>3 · Эндоскопия</button>
+  <button class="tab" data-tab="help">Справка</button>
+</nav>
+
+<main id="main">
+
+  <!-- ===== ЗАГРУЗКА ===== -->
+  <section class="panel" id="tab-load">
+    <div class="card">
+      <h2>Откуда взять снимки</h2>
+      <p class="muted">Выберите папку со срезами DICOM (исследование целиком) или отдельные файлы. Данные никуда не передаются — всё читается в браузере.</p>
+      <div class="row">
+        <label class="btn primary">
+          Выбрать папку
+          <input type="file" id="dirInput" webkitdirectory directory multiple hidden>
+        </label>
+        <label class="btn">
+          Выбрать файлы
+          <input type="file" id="fileInput" multiple accept="*" hidden>
+        </label>
+        <select id="qualitySel" title="Разрешение рабочего тома">
+          <option value="160">Быстро — прореживание ×3</option>
+          <option value="224" selected>Средне — прореживание ×2</option>
+          <option value="288">Качество — полное разрешение</option>
+        </select>
+      </div>
+      <div class="progress"><div class="bar" id="bar"></div></div>
+      <p class="muted" id="loadStatus">Файлы не выбраны.</p>
+    </div>
+
+    <div class="card" id="seriesCard" hidden>
+      <h2>Найденные серии</h2>
+      <table class="tbl" id="seriesTbl">
+        <thead><tr><th></th><th>Описание</th><th>Срезов</th><th>Размер</th><th>Толщина</th></tr></thead>
+        <tbody id="seriesBody"></tbody>
+      </table>
+      <button class="btn primary" id="buildBtn">Построить том и перейти к срезу</button>
+    </div>
+
+    <div class="card" id="volCard" hidden>
+      <h2>Объём</h2>
+      <p class="muted" id="volInfo"></p>
+    </div>
+  </section>
+
+  <!-- ===== СРЕЗ ===== -->
+  <section class="panel" id="tab-slice" hidden>
+    <div class="card">
+      <div class="row wrap">
+        <label class="field">Срез <span id="slIdx">1</span> / <span id="slMax">1</span>
+          <input type="range" id="slRange" min="0" max="0" value="0">
+        </label>
+        <label class="field">Уровень (WL) <span id="wlVal">40</span>
+          <input type="range" id="wlRange" min="-1000" max="1500" value="40">
+        </label>
+        <label class="field">Ширина (WW) <span id="wwVal">400</span>
+          <input type="range" id="wwRange" min="1" max="3000" value="400">
+        </label>
+        <label class="field">Порог воздуха (HU) <span id="thrVal2">-500</span>
+          <input type="range" id="thrRange2" min="-900" max="-100" value="-500">
+        </label>
+      </div>
+      <p class="muted">Щёлкните мышью <b>внутри просвета</b> (трахея, бронх, кишка) на срезе — программа найдёт центр просвета, ось и поставит камеру.</p>
+      <canvas id="sliceCanvas" class="slice-canvas"></canvas>
+    </div>
+  </section>
+
+  <!-- ===== ВИРТУАЛЬНАЯ ЭНДОСКОПИЯ ===== -->
+  <section class="panel" id="tab-ve" hidden>
+    <div class="ve-wrap">
+      <div class="ve-stage">
+        <canvas id="veCanvas" width="256" height="256"></canvas>
+        <div class="ve-hud" id="veHud"></div>
+      </div>
+
+      <aside class="ve-ctrl">
+        <div class="ctrl-row">
+          <button class="btn" id="resetCam">⟲ Сброс (R)</button>
+          <button class="btn" id="flipCam">⇄ Развернуть (F)</button>
+        </div>
+        <div class="ctrl-row">
+          <button class="btn" id="flyBtn">▶ Авто-полёт</button>
+          <button class="btn" id="shotBtn">📷 Кадр PNG</button>
+        </div>
+
+        <label class="field full">Порог воздуха: <span id="thrVal">-500</span> HU
+          <input type="range" id="thrRange" min="-900" max="-100" value="-500">
+        </label>
+        <label class="field full">Ширина перехода: <span id="widVal">200</span> HU
+          <input type="range" id="widRange" min="20" max="800" value="200">
+        </label>
+        <label class="field full">Плотность (непрозрачность): <span id="denVal">0.55</span>
+          <input type="range" id="denRange" min="10" max="200" value="55">
+        </label>
+        <label class="field full">Угол обзора (FOV): <span id="fovVal">60</span>°
+          <input type="range" id="fovRange" min="25" max="120" value="60">
+        </label>
+        <label class="field full">Шаг камеры: <span id="spdVal">5</span> мм
+          <input type="range" id="spdRange" min="1" max="20" value="5">
+        </label>
+        <label class="field full">Размер кадра: <span id="szVal">256</span> px
+          <input type="range" id="szRange" min="120" max="560" step="8" value="256">
+        </label>
+
+        <label class="check"><input type="checkbox" id="shadeChk" checked> Освещение (тени)</label>
+        <label class="check"><input type="checkbox" id="invChk"> Инверсия (смотрю снаружи)</label>
+
+        <div class="presets">
+          <button class="chip" data-preset="bronch">Бронхоскопия</button>
+          <button class="chip" data-preset="colon">Колоноскопия</button>
+          <button class="chip" data-preset="sinus">Околоносовые пазухи</button>
+          <button class="chip" data-preset="angio">Ангиоскопия</button>
+        </div>
+
+        <p class="keys">
+          <b>W/↑</b> вперёд · <b>S/↓</b> назад · <b>←/→</b> поворот · <b>A/D</b> стрейф ·
+          <b>Q/E</b> вверх/вниз · ЛКМ — вращение · ПКМ — вперёд/назад
+        </p>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===== СПРАВКА ===== -->
+  <section class="panel" id="tab-help" hidden>
+    <div class="card">
+      <h2>Как это работает</h2>
+      <ol class="num">
+        <li>Загрузите папку КТ/МРТ в формате DICOM. Серии определяются автоматически, берётся серия с наибольшим числом срезов.</li>
+        <li>На вкладке «Срез» найдите срез, где виден просвет органа (трахея — тёмное кольцо в верхней части грудной клетки), и щёлкните по нему.</li>
+        <li>Программа найдёт центр просвета по дистанционной карте, оценит ось структуры (PCA) и поставит камеру внутрь.</li>
+        <li>На вкладке «Эндоскопия» летите по просвету: W/↑ — вперёд, поворот — мышью или стрелками, авто-полёт — Пробел.</li>
+      </ol>
+
+      <h2>Горячие клавиши</h2>
+      <table class="tbl">
+        <tbody>
+          <tr><td><b>W / ↑</b></td><td>шаг вперёд</td></tr>
+          <tr><td><b>S / ↓</b></td><td>шаг назад</td></tr>
+          <tr><td><b>← / →</b></td><td>поворот камеры (рыскание)</td></tr>
+          <tr><td><b>A / D</b></td><td>шаг влево / вправо</td></tr>
+          <tr><td><b>Q / E</b></td><td>вверх / вниз</td></tr>
+          <tr><td><b>R</b></td><td>сброс к точке входа</td></tr>
+          <tr><td><b>F</b></td><td>развернуть камеру на 180°</td></tr>
+          <tr><td><b>Пробел</b></td><td>авто-полёт вкл/выкл</td></tr>
+          <tr><td><b>P</b></td><td>сохранить кадр PNG</td></tr>
+          <tr><td>ЛКМ (протяжка)</td><td>поворот</td></tr>
+          <tr><td>ПКМ (протяжка вверх/вниз)</td><td>вперёд / назад</td></tr>
+          <tr><td>Колесо</td><td>шаг вперёд / назад</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Ограничения</h2>
+      <ul class="lim">
+        <li>Не является медицинским изделием. Только просмотр/демонстрация, не для постановки диагноза.</li>
+        <li>Поддерживаются несжатые DICOM (Implicit/Explicit VR, 8/16 бит). Сжатые (JPEG, JPEG2000) не декодируются.</li>
+        <li>Только аксиальная серия (срезы, отсортированные по нормали); многокадровые файлы не поддерживаются.</li>
+        <li>Том прореживается до рабочего размера (см. «Размер рабочего тома»), поэтому мелкие детали сглажены.</li>
+        <li>Фильтр жёсткости луча (extraction strategy), ROI и измерения — не реализованы; это отдельный шаг.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer class="bot">
+  <span>Виртуальная эндоскопия · офлайн-приложение · чистый ray casting (Web Worker)</span>
+</footer>
+
+<!-- Дисклеймер -->
+<div class="modal" id="disc">
+  <div class="modal-box">
+    <h2>Перед началом</h2>
+    <p><b>Это не медицинское изделие.</b> Программа предназначена для демонстрации, обучения и предварительного просмотра. Не используйте для постановки диагноза.</p>
+    <p>Обработка выполняется <b>локально в браузере</b>: выбранные файлы не отправляются в сеть, интернет не требуется.</p>
+    <p>Реализация написана с нуля и не содержит кода сторонних программ.</p>
+    <button class="btn primary" id="discOk">Понятно, начать</button>
+  </div>
+</div>
+
+<script>
+/* ранний сбор ошибок: app.js может упасть до установки своих обработчиков */
+window.__errs = [];
+window.addEventListener('error', function (e) { window.__errs.push(String(e.message) + ' @' + (e.filename || '') + ':' + e.lineno); });
+window.addEventListener('unhandledrejection', function (e) { window.__errs.push('rejection: ' + e.reason); });
+</script>
+<script src="vendor/dicomParser.min.js"></script>
+<script src="js/ve-worker-src.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
